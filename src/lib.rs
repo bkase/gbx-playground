@@ -389,17 +389,28 @@ mod wasm_adapters {
         fn write_message_internal(&mut self, x: i32, y: i32) -> Result<bool, JsValue> {
             let m = super::Message { x, y };
 
-            // NOTE: Serialization involves ONE copy (temp Vec -> ring buffer)
-            // rkyv 0.8 doesn't provide a simple API for serializing directly into
-            // a pre-allocated buffer without additional complexity.
-            // The READ path is truly zero-copy (see consume_messages above).
-            let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&m)
-                .map_err(|e| JsValue::from_str(&format!("rkyv: {}", e)))?;
+            let max_size = ::core::mem::size_of::<super::ArchivedMessage>() as u32;
+            let mut serialization_error: Option<rkyv::rancor::Error> = None;
 
-            let result = self.core.try_write_with(bytes.len() as u32, |dest| {
-                dest[..bytes.len()].copy_from_slice(&bytes);
-                Some(bytes.len())
+            let result = self.core.try_write_with(max_size, |dest| {
+                match rkyv::api::high::to_bytes_in::<_, rkyv::rancor::Error>(
+                    &m,
+                    rkyv::ser::writer::Buffer::from(dest),
+                ) {
+                    Ok(buffer) => {
+                        let len = buffer.len();
+                        Some(len)
+                    }
+                    Err(err) => {
+                        serialization_error = Some(err);
+                        None
+                    }
+                }
             });
+
+            if let Some(err) = serialization_error {
+                return Err(JsValue::from_str(&format!("rkyv: {}", err)));
+            }
 
             Ok(result)
         }
