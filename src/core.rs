@@ -12,8 +12,10 @@
 pub const HEAD_OFFSET: u32 = 0;
 /// Byte offset of the tail pointer in the control block.
 pub const TAIL_OFFSET: u32 = 4;
-/// Total size of the control block in bytes (head + tail pointers).
-pub const CONTROL_BLOCK_SIZE: u32 = 8;
+/// Byte offset of the producer sleep token in the control block.
+pub const SLEEP_OFFSET: u32 = 8;
+/// Total size of the control block in bytes (head + tail pointers + sleep token).
+pub const CONTROL_BLOCK_SIZE: u32 = 12;
 /// Size of the ring buffer data region in bytes. Must be a power of 2.
 pub const BUFFER_SIZE: u32 = 1024 * 16;
 const MASK: u32 = BUFFER_SIZE - 1;

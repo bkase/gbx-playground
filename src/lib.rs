@@ -5,7 +5,7 @@
 //! JavaScript and WebAssembly with atomic operations.
 
 mod core;
-pub use core::{BUFFER_SIZE, CONTROL_BLOCK_SIZE, HEAD_OFFSET, TAIL_OFFSET};
+pub use core::{BUFFER_SIZE, CONTROL_BLOCK_SIZE, HEAD_OFFSET, SLEEP_OFFSET, TAIL_OFFSET};
 
 #[cfg(target_arch = "wasm32")]
 mod bootstrap;
@@ -30,18 +30,22 @@ pub struct Message {
 mod wasm_adapters {
     use super::*;
     use crate::core::{Bytes, Control, RingCore};
-    use wasm_bindgen::prelude::*;
+    use js_sys::{Atomics, Int32Array, WebAssembly};
+    use wasm_bindgen::{prelude::*, JsCast};
 
     // Static ring buffer in WASM linear memory
     // This allows true zero-copy slice access!
     #[repr(C, align(8))]
     struct WasmRingBuffer {
-        control: [std::sync::atomic::AtomicU32; 2], // head, tail
+        control: [std::sync::atomic::AtomicU32; 3], // head, tail, sleep token
         data: [u8; BUFFER_SIZE as usize],
     }
 
     // Global static ring buffer - lives in WASM linear memory
     static mut WASM_RING_BUFFER: Option<*mut WasmRingBuffer> = None;
+    const HEAD_SLOT: usize = 0;
+    const TAIL_SLOT: usize = 1;
+    const SLEEP_SLOT: usize = 2;
 
     /// Initialize the ring buffer in WASM linear memory.
     /// This must be called once before creating any producers/consumers.
@@ -81,68 +85,77 @@ mod wasm_adapters {
         }
     }
 
+    fn shared_int32_array() -> Int32Array {
+        let memory = wasm_bindgen::memory().unchecked_into::<WebAssembly::Memory>();
+        let buffer = memory.buffer();
+        Int32Array::new(&buffer)
+    }
+
+    unsafe fn control_index(slot: usize) -> u32 {
+        let rb = WASM_RING_BUFFER.expect("ring buffer not initialized");
+        let base = (*rb).control.as_ptr() as usize / std::mem::size_of::<i32>();
+        (base + slot) as u32
+    }
+
+    unsafe fn control_slot(slot: usize) -> &'static std::sync::atomic::AtomicU32 {
+        let rb = WASM_RING_BUFFER.expect("ring buffer not initialized");
+        &(*rb).control[slot]
+    }
+
     struct JsControl;
 
     impl Control for JsControl {
         #[inline]
         fn load_head(&self) -> u32 {
-            unsafe {
-                let rb = WASM_RING_BUFFER.unwrap();
-                (*rb).control[0].load(std::sync::atomic::Ordering::SeqCst)
-            }
+            unsafe { control_slot(HEAD_SLOT).load(std::sync::atomic::Ordering::SeqCst) }
         }
         #[inline]
         fn load_tail(&self) -> u32 {
-            unsafe {
-                let rb = WASM_RING_BUFFER.unwrap();
-                (*rb).control[1].load(std::sync::atomic::Ordering::SeqCst)
-            }
+            unsafe { control_slot(TAIL_SLOT).load(std::sync::atomic::Ordering::SeqCst) }
         }
         #[inline]
         fn store_head(&self, v: u32) {
             unsafe {
-                let rb = WASM_RING_BUFFER.unwrap();
-                (*rb).control[0].store(v, std::sync::atomic::Ordering::SeqCst);
+                control_slot(HEAD_SLOT).store(v, std::sync::atomic::Ordering::SeqCst);
             }
         }
         #[inline]
         fn store_tail(&self, v: u32) {
             unsafe {
-                let rb = WASM_RING_BUFFER.unwrap();
-                (*rb).control[1].store(v, std::sync::atomic::Ordering::SeqCst);
+                control_slot(TAIL_SLOT).store(v, std::sync::atomic::Ordering::SeqCst);
             }
         }
         #[inline]
         fn wait_tail_eq_timeout(&self, expected: u32, timeout_ms: u64) -> bool {
-            // Use atomic-wait on WASM atomics
             unsafe {
-                let rb = WASM_RING_BUFFER.unwrap();
-                let _tail_ptr =
-                    &(*rb).control[1] as *const std::sync::atomic::AtomicU32 as *const u32;
-
-                // JS Atomics.wait on WASM memory
-                let start = js_sys::Date::now();
-                while self.load_tail() == expected {
-                    let elapsed = (js_sys::Date::now() - start) as u64;
-                    if elapsed >= timeout_ms {
-                        return self.load_tail() != expected;
-                    }
-                    // Brief spin
-                    for _ in 0..100 {
-                        std::hint::spin_loop();
-                    }
+                let array = shared_int32_array();
+                let index = control_index(TAIL_SLOT);
+                let timeout = if timeout_ms == u64::MAX {
+                    f64::INFINITY
+                } else {
+                    timeout_ms as f64
+                };
+                match Atomics::wait_with_timeout(&array, index, expected as i32, timeout) {
+                    Ok(result) => result.as_string().map(|s| s != "timed-out").unwrap_or(true),
+                    Err(_) => self.load_tail() != expected,
                 }
-                true
             }
         }
         #[inline]
         fn notify_tail(&self) {
-            // In WASM, we don't have native futex, so this is a no-op
-            // Workers will poll via spin loop in wait_tail_eq_timeout
+            unsafe {
+                let array = shared_int32_array();
+                let index = control_index(TAIL_SLOT);
+                let _ = Atomics::notify(&array, index);
+            }
         }
         #[inline]
         fn notify_head(&self) {
-            // No-op for WASM
+            unsafe {
+                let array = shared_int32_array();
+                let index = control_index(HEAD_SLOT);
+                let _ = Atomics::notify(&array, index);
+            }
         }
     }
 
@@ -325,6 +338,7 @@ mod wasm_adapters {
     #[wasm_bindgen]
     pub struct RingBufferProducer {
         core: RingCore<JsControl, JsBytes>,
+        sleep_seq: u32,
     }
 
     #[wasm_bindgen]
@@ -351,7 +365,9 @@ mod wasm_adapters {
             }
 
             let core = RingCore::new(JsControl, JsBytes);
-            Ok(Self { core })
+            let sleep_seq =
+                unsafe { control_slot(SLEEP_SLOT).load(std::sync::atomic::Ordering::SeqCst) };
+            Ok(Self { core, sleep_seq })
         }
 
         /// Writes a string to the ring buffer using zero-copy serialization.
@@ -415,6 +431,38 @@ mod wasm_adapters {
             Ok(result)
         }
 
+        #[inline]
+        fn wait_interval(&mut self, interval_ms: f64) -> Result<(), JsValue> {
+            if !interval_ms.is_finite() || interval_ms <= 0.0 {
+                return Ok(());
+            }
+
+            unsafe {
+                let array = shared_int32_array();
+                let index = control_index(SLEEP_SLOT);
+                let control = control_slot(SLEEP_SLOT);
+                let expected = self.sleep_seq as i32;
+                match Atomics::wait_with_timeout(&array, index, expected, interval_ms) {
+                    Ok(result) => {
+                        let result_str = result.as_string().unwrap_or_default();
+                        match result_str.as_str() {
+                            "timed-out" => {
+                                let next = control
+                                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                    .wrapping_add(1);
+                                self.sleep_seq = next;
+                            }
+                            _ => {
+                                self.sleep_seq = control.load(std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                        Ok(())
+                    }
+                    Err(err) => Err(err),
+                }
+            }
+        }
+
         /// Infinite produce loop that runs entirely in WASM.
         ///
         /// This function will continuously generate and write messages.
@@ -439,8 +487,7 @@ mod wasm_adapters {
                 if self.write_string(&s)? {
                     n += 1;
                 }
-                let start = js_sys::Date::now();
-                while js_sys::Date::now() - start < interval_ms {}
+                self.wait_interval(interval_ms)?;
             }
         }
 
@@ -471,8 +518,7 @@ mod wasm_adapters {
                 if self.write_message_internal(x, y)? {
                     n += 1;
                 }
-                let start = js_sys::Date::now();
-                while js_sys::Date::now() - start < interval_ms {}
+                self.wait_interval(interval_ms)?;
             }
         }
     }
