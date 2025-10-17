@@ -1,0 +1,14 @@
+{
+  "name": "wasm-shared-buffer-demo",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Zero-copy JavaScript-Rust-WASM SharedArrayBuffer demo",
+  "scripts": {
+    "serve": "node server.js",
+    "test": "node tests/chrome_test.js"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "selenium-webdriver": "^4.16.0"
+  }
+}

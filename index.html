@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zero-Copy WASM SharedArrayBuffer Demo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        h1 {
+            color: #333;
+        }
+        .info {
+            background-color: #f0f0f0;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .warning {
+            background-color: #fff3cd;
+            border: 1px solid #ffc107;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Zero-Copy WASM SharedArrayBuffer Demo</h1>
+
+    <div class="info">
+        <h2>About</h2>
+        <p>This demo showcases high-performance data transfer between JavaScript and WebAssembly using SharedArrayBuffer and Atomics.</p>
+        <p><strong>Architecture:</strong></p>
+        <ul>
+            <li><strong>Producer (worker.js):</strong> JavaScript worker that writes messages to a shared ring buffer</li>
+            <li><strong>Consumer (wasm_worker.js):</strong> WebAssembly-powered worker that reads messages from the shared buffer using zero-copy techniques</li>
+        </ul>
+    </div>
+
+    <div class="warning">
+        <strong>Note:</strong> This demo requires a browser with SharedArrayBuffer support and must be served with specific HTTP headers:
+        <ul>
+            <li>Cross-Origin-Opener-Policy: same-origin</li>
+            <li>Cross-Origin-Embedder-Policy: require-corp</li>
+        </ul>
+        Check the browser console for output.
+    </div>
+
+    <div id="logs" style="background: #f9f9f9; padding: 15px; border: 1px solid #ddd; border-radius: 5px; font-family: monospace; font-size: 12px; max-height: 400px; overflow-y: auto;">
+        <strong>Logs:</strong>
+        <div id="log-content"></div>
+    </div>
+
+    <script type="module" src="./main.js"></script>
+</body>
+</html>

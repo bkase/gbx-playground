@@ -1,0 +1,34 @@
+[package]
+name = "sab-ring"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2.104"
+js-sys = "0.3.81"
+console_error_panic_hook = { version = "0.1.7", optional = true }
+rkyv = { version = "0.8", features = ["std"] }
+web-sys = { version = "0.3.81", features = [
+    "Worker",
+    "WorkerOptions",
+    "WorkerType",
+    "MessageEvent",
+    "DedicatedWorkerGlobalScope",
+    "console",
+] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+atomic-wait = "1.1"
+
+[features]
+default = ["console_error_panic_hook"]
+
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+atomics,+bulk-memory,+mutable-globals"]
+
+[profile.release]
+opt-level = "z"
+lto = true
