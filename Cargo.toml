@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 wasm-bindgen = "0.2.104"
 js-sys = "0.3.81"
 console_error_panic_hook = { version = "0.1.7", optional = true }
-rkyv = { version = "0.8", features = ["std"] }
+bytemuck = { version = "1.16", features = ["derive"] }
 web-sys = { version = "0.3.81", features = [
     "Worker",
     "WorkerOptions",
@@ -18,10 +18,19 @@ web-sys = { version = "0.3.81", features = [
     "MessageEvent",
     "DedicatedWorkerGlobalScope",
     "console",
+    "Window",
+    "Document",
+    "Element",
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 atomic-wait = "1.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = "0.2"
+
+[dev-dependencies]
+rand = "0.8"
 
 [features]
 default = ["console_error_panic_hook"]

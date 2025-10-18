@@ -2,7 +2,7 @@
 //!
 //! This demo uses the zero-copy API exclusively:
 //! - try_write_with: Serialize directly into ring buffer without intermediate allocation
-//! - try_read_slice: Access data directly in ring buffer - perfect for rkyv deserialization
+//! - try_read_slice: Access data directly in ring buffer - perfect for bytemuck casting
 //!
 //! NO data copying occurs - all operations work directly with ring buffer memory.
 
@@ -20,11 +20,21 @@ fn main() {
                 let bytes = msg.as_bytes();
                 let max_len = bytes.len() as u32;
 
-                // Zero-copy: write directly into ring buffer memory
-                while !ring.core().try_write_with(max_len, |buf| {
-                    buf[..bytes.len()].copy_from_slice(bytes);
-                    Some(bytes.len())
-                }) {
+                loop {
+                    let wrote = {
+                        let mut core = ring.core();
+                        core.try_write_with(max_len, |buf| {
+                            if bytes.len() > buf.len() {
+                                return None;
+                            }
+                            buf[..bytes.len()].copy_from_slice(bytes);
+                            Some(bytes.len())
+                        })
+                    };
+
+                    if wrote {
+                        break;
+                    }
                     std::thread::yield_now();
                 }
             }
@@ -37,7 +47,7 @@ fn main() {
     while count < 1000 {
         // Zero-copy: access data directly in ring buffer
         let mut core = ring.core();
-        if let Some((slice, advance)) = core.try_read_slice() {
+        if let Some((_, slice, advance)) = core.try_read_slice() {
             println!("{}", String::from_utf8_lossy(slice));
             advance(&mut core);
             count += 1;

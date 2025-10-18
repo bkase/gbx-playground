@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 #![allow(unexpected_cfgs)]
 
-use crate::core::{Bytes, Control, RingCore, BUFFER_SIZE};
+use crate::core::{Bytes, Control, RingCore, ALIGN};
 use atomic_wait::{wait, wake_one};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -107,8 +107,7 @@ impl<'a> Bytes for SliceBytes<'a> {
 
     #[inline]
     fn set(&self, idx: u32, val: u8) {
-        // Safety: We use interior mutability pattern here.
-        // The algorithm ensures no concurrent writes to the same location.
+        // Safety: the ring enforces single-writer semantics for each slot.
         unsafe {
             let ptr = self.buf.as_ptr() as *mut u8;
             *ptr.add(idx as usize) = val;
@@ -117,18 +116,12 @@ impl<'a> Bytes for SliceBytes<'a> {
 
     #[inline]
     fn get_slice(&self, idx: u32, len: u32) -> &[u8] {
-        // Native implementation provides true zero-copy slices!
         &self.buf[idx as usize..idx as usize + len as usize]
     }
 
     #[inline]
     fn get_slice_mut(&mut self, idx: u32, len: u32) -> &mut [u8] {
-        // Native implementation provides true zero-copy mutable slices!
-        // Safety: Same interior mutability pattern as set()
-        unsafe {
-            let ptr = self.buf.as_ptr() as *mut u8;
-            std::slice::from_raw_parts_mut(ptr.add(idx as usize), len as usize)
-        }
+        &mut self.buf[idx as usize..idx as usize + len as usize]
     }
 }
 
@@ -139,33 +132,53 @@ impl<'a> Bytes for SliceBytes<'a> {
 pub struct NativeRing {
     cb: ControlBlock,
     data: Vec<u8>,
+    capacity: u32,
 }
 
 impl Default for NativeRing {
     fn default() -> Self {
-        Self::new()
+        Self::with_capacity(64 * 1024)
     }
 }
 
 impl NativeRing {
-    /// Creates a new native ring buffer with the default buffer size.
-    pub fn new() -> Self {
+    /// Creates a new native ring buffer with the specified capacity (bytes).
+    pub fn with_capacity(capacity_bytes: u32) -> Self {
+        let aligned = align_capacity(capacity_bytes);
         Self {
             cb: ControlBlock::new(),
-            data: vec![0u8; BUFFER_SIZE as usize],
+            data: vec![0u8; aligned as usize],
+            capacity: aligned,
         }
     }
 
+    /// Convenience constructor that uses the default 64 KiB capacity.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the configured payload capacity in bytes.
+    pub fn capacity(&self) -> u32 {
+        self.capacity
+    }
+
     /// Get access to the underlying RingCore for zero-copy operations.
-    ///
-    /// Use `try_read_slice()` and `try_write_with()` for true zero-copy
-    /// serialization/deserialization with rkyv.
     pub fn core(&mut self) -> RingCore<StdControl<'_>, SliceBytes<'_>> {
         RingCore::new(
             StdControl { cb: &self.cb },
             SliceBytes {
                 buf: &mut self.data[..],
             },
+            self.capacity,
         )
     }
+}
+
+fn align_capacity(capacity: u32) -> u32 {
+    let min = ALIGN.max(64);
+    let mut value = capacity.max(min);
+    if value % ALIGN != 0 {
+        value += ALIGN - (value % ALIGN);
+    }
+    value
 }

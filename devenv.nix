@@ -138,7 +138,7 @@ in {
     "cargo clippy --all-targets --all-features -- -D warnings -D clippy::undocumented_unsafe_blocks";
   tasks."build:workspace".exec = "cargo build --all-targets";
   tasks."build:wasm".exec =
-    "cargo build --target wasm32-unknown-unknown -p app";
+    "cargo build --target wasm32-unknown-unknown -p sab-ring";
 
   # Demo-specific tasks
   tasks."demo:native".exec = ''

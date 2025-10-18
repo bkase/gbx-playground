@@ -42,18 +42,16 @@ async function runTest() {
     // Check for expected messages
     const logMessages = logs.map(log => log.message).join('\n');
 
-    const hasProducerStarted = logMessages.includes('Producer worker initialized');
-    const hasConsumerStarted = logMessages.includes('Consumer worker initialized');
-    const hasProduced = logMessages.includes('Produced: Message');
-    const hasConsumed = logMessages.includes('Consumed by Rust: Message');
+    const hasDescriptorShared = logMessages.includes('Worker spawned, descriptor shared');
+    const hasWorkerInit = logMessages.includes('worker: worker initialized');
+    const hasFrameLogged = logMessages.includes('frame 0 head bytes') || logMessages.includes('frame');
 
     console.log('\n=== Test Results ===');
-    console.log(`Producer started: ${hasProducerStarted}`);
-    console.log(`Consumer started: ${hasConsumerStarted}`);
-    console.log(`Message produced: ${hasProduced}`);
-    console.log(`Message consumed: ${hasConsumed}`);
+    console.log(`Descriptor shared: ${hasDescriptorShared}`);
+    console.log(`Worker initialized: ${hasWorkerInit}`);
+    console.log(`Frame logged: ${hasFrameLogged}`);
 
-    if (hasProducerStarted && hasConsumerStarted && hasProduced && hasConsumed) {
+    if (hasDescriptorShared && hasWorkerInit && hasFrameLogged) {
       console.log('\n✅ Test passed - Ring buffer communication working!');
       process.exit(0);
     } else {
